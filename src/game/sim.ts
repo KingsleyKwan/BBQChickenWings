@@ -50,13 +50,10 @@ export interface WingState {
   size: number;
   fat: number;
   grams: number;
-  /** 0..1 cooked through (core / meat), derived from coreTemp */
   heat: number;
-  /** 0..1 surface char */
   char: number;
   moisture: number;
   honey: number;
-  /** How evenly faces cooked 0..1 */
   evenness: number;
   faceA: number;
   faceB: number;
@@ -64,24 +61,15 @@ export interface WingState {
   onPlate: boolean;
   torn: number;
   skewerQuality: number;
-  /** Meat centre °C */
   coreTemp: number;
-  /** Skin °C */
   skinTemp: number;
-  /** Game-seconds of fire after glaze was applied */
   glazeAge: number;
-  /** Radians around the tine. 0 = 打橫; rest angle is comOffset (heavy meat down). */
   hang: number;
   hangVel: number;
-  /** 0..1, 1 = heavy meat currently hanging toward the coals. */
   hangDown: number;
-  /** Rest angle of the centre of mass (fatter wings sag further). */
   comOffset: number;
-  /** From the 醃製袋. Starts with marinade coat. */
   marinated: boolean;
-  /** lock = both tines ⊥ bone; parallel = one tine ∥ bone. */
   skewerStyle: SkewerStyle;
-  /** Parallel pierce actually hit the knuckle cartilage. */
   cartilageHit: boolean;
 }
 
@@ -96,8 +84,9 @@ export interface Sim {
   angle: number;
   spinAbs: number;
   forkSpin: number;
-  /** Accumulated fork shaft roll (radians). Tines spin visually; wing hang is independent. */
   forkRoll: number;
+  /** True when user is holding the fork on screen (brakes spin). */
+  holdingFork: boolean;
   thrust: number;
   coat: number;
   plateAim: number;
@@ -114,18 +103,12 @@ export interface Sim {
   record: GhostSample[];
   ghost: GhostSample[] | null;
   fatDrip: number;
-  /** Game-seconds since the wing actually turned (lock-weighted spin). */
   sinceSpin: number;
-  /** Spin during the first moments of roast1 — fidget before skin sets. */
   earlyFidget: number;
-  /** Which supermarket bag is open on the board. */
   openBag: BagKind | null;
   bagStock: Record<BagKind, BagWing[]>;
-  /** Chosen pierce technique for the next thrust. */
   skewerStyle: SkewerStyle;
-  /** Free-hand pose of the wing during the silent 吉 beat. */
   wingAim: WingAim;
-  /** 0..1 how well tines line up with the two dimples. */
   skewerAim: number;
 }
 
@@ -180,6 +163,7 @@ export function createSim(): Sim {
     spinAbs: 0,
     forkSpin: 0,
     forkRoll: 0,
+    holdingFork: false,
     thrust: 0,
     coat: 0,
     plateAim: 0.5,
@@ -212,6 +196,7 @@ export function resetCook(sim: Sim) {
   sim.spinAbs = 0;
   sim.forkSpin = 0;
   sim.forkRoll = 0;
+  sim.holdingFork = false;
   sim.thrust = 0;
   sim.coat = 0;
   sim.plateAim = 0.5;
@@ -229,12 +214,10 @@ export function effectiveDistance(sim: Sim): number {
   return Math.max(0.05, Math.min(1.2, sim.distance + sim.wind * WIND.distancePush * 0.55 + gust));
 }
 
-/** Honey/soy bowl sits on the LEFT of the stall (player-visible). +angle = left. */
 export function inHoneyBowl(sim: Sim): boolean {
   return sim.distance > 0.52 && sim.distance < 0.94 && sim.angle > 0.32;
 }
 
-/** Newspaper plate sits on the RIGHT. −angle = right. */
 export function overPlate(sim: Sim): boolean {
   return sim.distance > 0.36 && sim.distance < 0.86 && sim.angle < -0.32;
 }
@@ -247,19 +230,36 @@ function isFreeSpin(w: WingState) {
   return w.skewerStyle === "parallel" && !w.cartilageHit;
 }
 
-/** Heavy meat seeks world-down around the tine. Poor lock = slips; good lock follows the twist. */
-export function tickHang(sim: Sim, dt: number) {
+/**
+ * Heavy meat seeks world-down around the tine when released.
+ * When holdingFork is true, the player's grip locks the fork and directly applies spinDelta.
+ */
+export function tickHang(sim: Sim, dt: number, spinDelta = 0) {
   sim.wings.forEach((w) => {
     if (!w.onFork) {
       w.hangVel *= Math.exp(-8 * dt);
       w.hangDown = 0.5 + 0.5 * Math.cos(w.hang - w.comOffset);
       return;
     }
-    const mass = wingMass(w.size, w.fat);
+
     const free = isFreeSpin(w);
-    const lock = free ? Math.min(0.16, Math.max(0.06, w.skewerQuality)) : Math.max(0.12, Math.min(1, w.skewerQuality));
+    const lock = free
+      ? Math.min(0.16, Math.max(0.06, w.skewerQuality))
+      : Math.max(0.12, Math.min(1, w.skewerQuality));
+
+    if (sim.holdingFork) {
+      // Player is gripping the fork: stop free spin immediately and rotate 1:1 with finger drag
+      w.hangVel = 0;
+      const gripTransfer = free ? 0.15 : 0.35 + lock * 0.65;
+      w.hang = wrapPi(w.hang + spinDelta * gripTransfer);
+      w.hangDown = 0.5 + 0.5 * Math.cos(w.hang - w.comOffset);
+      return;
+    }
+
+    // Released: apply inertia and gravity pendulum
+    const mass = wingMass(w.size, w.fat);
     const spinXfer = free ? 0.03 : HANG.spinUnlock + lock * (HANG.spinLock - HANG.spinUnlock);
-    w.hangVel += sim.forkSpin * spinXfer;
+    w.hangVel += sim.forkSpin * spinXfer * dt * 14;
     const g = HANG.gravity * mass * (free ? 1.62 : 1.08 - lock * 0.82);
     w.hangVel += -Math.sin(w.hang - w.comOffset) * g * dt;
     const damp = free ? HANG.damping * 0.26 : HANG.damping + lock * HANG.lockDamp;
@@ -272,18 +272,26 @@ export function tickHang(sim: Sim, dt: number) {
 export function tickSim(
   sim: Sim,
   dt: number,
-  inputs: { confirm: boolean; thrust: boolean },
+  inputs: { confirm: boolean; thrust: boolean; holdingFork?: boolean; spinDelta?: number },
   opts?: { pauseRoast?: boolean },
 ) {
   const roast = sim.phase === "roast1" || sim.phase === "roast2";
   const paused = Boolean(opts?.pauseRoast && roast);
 
+  sim.holdingFork = Boolean(inputs.holdingFork);
+  const spinDelta = inputs.spinDelta ?? 0;
+
   if (!paused) {
     sim.timeInPhase += dt;
   }
 
-  tickHang(sim, dt);
-  sim.forkRoll = (sim.forkRoll ?? 0) + sim.forkSpin * dt;
+  tickHang(sim, dt, spinDelta);
+
+  if (sim.holdingFork) {
+    sim.forkRoll = (sim.forkRoll ?? 0) + spinDelta;
+  } else {
+    sim.forkRoll = (sim.forkRoll ?? 0) + sim.forkSpin * dt;
+  }
 
   if (roast && !paused) {
     sim.cookClock += dt;
@@ -323,7 +331,6 @@ export function tickSim(
       w.heat = coreDoneness(w.coreTemp);
 
       const facePush = 0.5 + angleBias * 0.5;
-      // hang=0: +Y (厚肉，原先向上) away from coals; hang=π: originally-up faces the fire.
       const cHang = Math.cos(w.hang);
       const fireA = 0.5 - 0.5 * cHang;
       const fireB = 0.5 + 0.5 * cHang;
@@ -366,7 +373,11 @@ export function tickSim(
     });
     sim.fatDrip = Math.max(0, sim.fatDrip - dt * 0.55);
 
-    const spinInc = Math.abs(sim.forkSpin) > SPIN.deadZone ? Math.abs(sim.forkSpin) * dt : 0;
+    const spinInc = sim.holdingFork
+      ? Math.abs(spinDelta)
+      : Math.abs(sim.forkSpin) > SPIN.deadZone
+        ? Math.abs(sim.forkSpin) * dt
+        : 0;
     sim.spinAbs += spinInc;
     let turned = 0;
     if (spinInc > 0) {
