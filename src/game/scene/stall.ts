@@ -719,86 +719,218 @@ export class StallScene {
 		return tex;
 	}
 	makeShopBagTex(kind: BagKind) {
-		const s = 256;
+		const s = 512;
 		const c = document.createElement("canvas");
 		c.width = s;
 		c.height = s;
 		const ctx = c.getContext("2d")!;
+
+		// Translucent frosted supermarket plastic base
+		ctx.clearRect(0, 0, s, s);
+		const bg = ctx.createLinearGradient(0, 0, 0, s);
 		if (kind === "marinated") {
-			const g = ctx.createLinearGradient(0, 0, s, s);
-			g.addColorStop(0, "#5a3218");
-			g.addColorStop(.5, "#3a1e0e");
-			g.addColorStop(1, "#2a1408");
-			ctx.fillStyle = g;
-			ctx.fillRect(0, 0, s, s);
-			ctx.fillStyle = "#c47a12";
-			ctx.fillRect(0, 28, s, 52);
-			ctx.fillStyle = "#e8c070";
-			ctx.fillRect(0, 96, s, 8);
+			bg.addColorStop(0, "rgba(255, 248, 240, 0.28)");
+			bg.addColorStop(0.55, "rgba(180, 110, 60, 0.36)");
+			bg.addColorStop(1, "rgba(92, 42, 16, 0.72)"); // thick marinade sauce pooled at bottom
 		} else {
-			ctx.fillStyle = "#e8e4dc";
-			ctx.fillRect(0, 0, s, s);
-			ctx.fillStyle = "#b01a1a";
-			ctx.fillRect(0, 28, s, 18);
-			ctx.fillStyle = "#f4ead4";
-			ctx.fillRect(0, 96, s, 8);
+			bg.addColorStop(0, "rgba(255, 255, 255, 0.25)");
+			bg.addColorStop(0.7, "rgba(245, 240, 235, 0.34)");
+			bg.addColorStop(1, "rgba(220, 185, 175, 0.55)");
 		}
+		ctx.fillStyle = bg;
+		ctx.fillRect(0, 0, s, s);
+
+		// Classic HK supermarket / BBQ pack red & white stripes
+		ctx.fillStyle = kind === "marinated" ? "rgba(195, 38, 24, 0.85)" : "rgba(28, 118, 185, 0.82)";
+		ctx.fillRect(0, 130, s, 18);
+		ctx.fillRect(0, 355, s, 14);
+
+		// Printed Chinese label on bag
+		ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+		ctx.font = "bold 46px sans-serif";
+		ctx.textAlign = "center";
+		ctx.fillText(kind === "marinated" ? "秘製蒜蓉蜜汁" : "急凍鮮雞中翼", s / 2, 235);
+		ctx.font = "bold 36px sans-serif";
+		ctx.fillText(kind === "marinated" ? "燒烤雞中翼" : "原味 BBQ 裝", s / 2, 285);
+
+		// Subtle plastic crinkle streaks
+		ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+		ctx.lineWidth = 3;
+		for (let i = 0; i < 18; i++) {
+			const x = (i * 37) % s;
+			ctx.beginPath();
+			ctx.moveTo(x, 40);
+			ctx.quadraticCurveTo(x + ((i % 2 ? 1 : -1) * 28), s * 0.5, x - 12, s - 30);
+			ctx.stroke();
+		}
+
 		const tex = new THREE.CanvasTexture(c);
 		tex.colorSpace = THREE.SRGBColorSpace;
 		tex.anisotropy = 4;
 		return tex;
 	}
+
+	/** Builds a soft, crinkled, translucent HK BBQ plastic bag geometry (bulging at bottom, gathered at top). */
+	private makeCrinkledBagGeo(): THREE.BufferGeometry {
+		const geo = new THREE.SphereGeometry(0.24, 32, 26);
+		const pos = geo.attributes.position as THREE.BufferAttribute;
+
+		for (let i = 0; i < pos.count; i++) {
+			let x = pos.getX(i);
+			let y = pos.getY(i);
+			let z = pos.getZ(i);
+
+			// Normalize vertical position v in [-1 (bottom), +1 (top)]
+			const v = y / 0.24;
+
+			// Flat-bottomed, wide lower belly, gathered/pinched neck at top
+			const widthFactor = v < 0
+				? 1.15 + 0.12 * Math.cos(v * Math.PI * 0.5)
+				: 1.15 - Math.pow(v, 1.4) * 0.58;
+
+			const depthFactor = v < 0
+				? 0.72 + 0.14 * Math.cos(v * Math.PI * 0.5)
+				: 0.72 - Math.pow(v, 1.3) * 0.36;
+
+			x *= widthFactor;
+			z *= depthFactor;
+
+			// Flatten bottom so the bag sits naturally on the wooden board
+			if (y < -0.15) {
+				y = -0.15 + (y + 0.15) * 0.22;
+			}
+			// Open mouth at top (flatten top dome slightly inward)
+			if (y > 0.16) {
+				y = 0.16 + (y - 0.16) * 0.25;
+			}
+
+			// Plastic crinkles & folds (stronger near gathered top neck)
+			const angle = Math.atan2(z, x);
+			const neckGather = Math.max(0, v) * 0.014;
+			const crinkle =
+				Math.sin(angle * 7 + y * 28) * (0.005 + neckGather) +
+				Math.cos(angle * 13 - y * 40) * 0.003;
+
+			const r = Math.hypot(x, z) || 1;
+			x += (x / r) * crinkle;
+			z += (z / r) * crinkle;
+
+			pos.setXYZ(i, x, y, z);
+		}
+
+		geo.computeVertexNormals();
+		return geo;
+	}
+
 	makeShopBag(kind: BagKind) {
 		const g = new THREE.Group();
 		g.name = kind === "marinated" ? "bag-marinated" : "bag-plain";
 		g.userData.pickKind = "bag";
 		g.userData.bag = kind;
-		const bodyMat = new THREE.MeshStandardMaterial({
+
+		// 1. Soft translucent plastic outer bag
+		const bodyMat = new THREE.MeshPhysicalMaterial({
 			map: this.makeShopBagTex(kind),
-			color: kind === "marinated" ? 8014370 : 16052456,
-			roughness: .38,
-			metalness: .02,
+			color: kind === "marinated" ? 0xffe8d6 : 0xffffff,
+			roughness: 0.22,
+			metalness: 0.02,
+			transmission: 0.42,
+			thickness: 0.04,
 			transparent: true,
-			opacity: kind === "marinated" ? .82 : .62,
-			side: THREE.DoubleSide
+			opacity: 0.76,
+			clearcoat: 0.85,
+			clearcoatRoughness: 0.16,
+			side: THREE.DoubleSide,
+			depthWrite: false,
 		});
-		const body = new THREE.Mesh(new THREE.BoxGeometry(.48, .36, .22), bodyMat);
+		const body = new THREE.Mesh(this.makeCrinkledBagGeo(), bodyMat);
 		body.userData.pickKind = "bag";
 		body.userData.bag = kind;
 		g.add(body);
-		const lip = new THREE.Mesh(new THREE.BoxGeometry(.5, .04, .04), new THREE.MeshStandardMaterial({
-			color: kind === "marinated" ? 3810320 : 14209220,
-			roughness: .55
-		}));
-		lip.position.y = .18;
-		lip.userData.pickKind = "bag";
-		lip.userData.bag = kind;
-		g.add(lip);
-		const handleMat = new THREE.MeshStandardMaterial({
-			color: kind === "marinated" ? 3810320 : 14209220,
-			roughness: .55
+
+		// 2. Pooled marinade / meat juice at the bottom inside the bag
+		const juiceGeo = new THREE.CylinderGeometry(0.16, 0.19, 0.065, 24);
+		juiceGeo.scale(1.22, 1, 0.76);
+		const juiceMat = new THREE.MeshPhysicalMaterial({
+			color: kind === "marinated" ? 0x4a1c08 : 0xd99b8c,
+			roughness: 0.1,
+			metalness: 0.05,
+			transmission: 0.35,
+			transparent: true,
+			opacity: kind === "marinated" ? 0.85 : 0.45,
+			clearcoat: 1.0,
 		});
-		for (const x of [-.1, .1]) {
-			const handle = new THREE.Mesh(new THREE.TorusGeometry(.06, .008, 6, 12, Math.PI), handleMat);
-			handle.rotation.z = Math.PI;
-			handle.position.set(x, .21, 0);
+		const juice = new THREE.Mesh(juiceGeo, juiceMat);
+		juice.position.set(0, -0.125, 0);
+		juice.userData.pickKind = "bag";
+		juice.userData.bag = kind;
+		g.add(juice);
+
+		// 3. Classic vest-style plastic bag handles (背心袋挽手)
+		const handleMat = new THREE.MeshPhysicalMaterial({
+			color: kind === "marinated" ? 0xf5e6d8 : 0xf7f7f7,
+			roughness: 0.28,
+			transparent: true,
+			opacity: 0.68,
+			side: THREE.DoubleSide,
+		});
+		for (const side of [-1, 1]) {
+			const handle = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.011, 6, 16, Math.PI), handleMat);
+			handle.position.set(side * 0.11, 0.175, 0);
+			handle.rotation.z = side * -0.14;
+			handle.scale.set(0.85, 1.25, 0.45);
 			handle.userData.pickKind = "bag";
 			handle.userData.bag = kind;
 			g.add(handle);
 		}
+
+		// 4. Pile of real mid-wings visible inside + one peeking out at the top
 		const guts = new THREE.Group();
 		guts.name = "guts";
-		const peek = assembleMidWing();
-		peek.scale.setScalar(1.15);
-		peek.position.set(0, .22, .02);
-		peek.rotation.set(-.95, kind === "marinated" ? .65 : -.5, .1);
-		if (kind === "marinated") {
-			peek.traverse((o) => {
-				if (!(o instanceof THREE.Mesh) || o.name !== "meat") return;
-				asStd(o.material).color.setHex(0xd08a3c);
-			});
+		const pileLayouts: Array<{ pos: [number, number, number]; rot: [number, number, number]; scale: number }> = [
+			{ pos: [-0.07, -0.09, 0.02], rot: [0.2, 0.4, 0.15], scale: 0.92 },
+			{ pos: [0.08, -0.095, -0.01], rot: [-0.25, -0.6, -0.12], scale: 0.95 },
+			{ pos: [0.0, -0.06, 0.035], rot: [0.35, 1.1, 0.08], scale: 0.9 },
+			{ pos: [-0.05, -0.02, -0.02], rot: [-0.15, 0.85, -0.2], scale: 0.94 },
+			{ pos: [0.06, 0.01, 0.015], rot: [0.28, -0.35, 0.22], scale: 0.92 },
+			// Top wing peeking out of the open bag mouth
+			{ pos: [0.01, 0.15, 0.02], rot: [-0.95, kind === "marinated" ? 0.65 : -0.5, 0.12], scale: 1.05 },
+		];
+
+		for (const item of pileLayouts) {
+			const wMesh = assembleMidWing();
+			wMesh.position.set(...item.pos);
+			wMesh.rotation.set(...item.rot);
+			wMesh.scale.setScalar(item.scale);
+			wMesh.userData.pickKind = "bag";
+			wMesh.userData.bag = kind;
+
+			if (kind === "marinated") {
+				wMesh.traverse((o) => {
+					o.userData.pickKind = "bag";
+					o.userData.bag = kind;
+					if (!(o instanceof THREE.Mesh)) return;
+					if (o.name === "meat") {
+						const m = asPhys(o.material);
+						m.color.setHex(0xb8682c);
+						m.roughness = 0.2;
+						m.clearcoat = 0.9;
+					} else if (o.name === "glaze") {
+						o.visible = true;
+						const gm = asPhys(o.material);
+						gm.color.setHex(0x6b2c0a);
+						gm.opacity = 0.55;
+					}
+				});
+			} else {
+				wMesh.traverse((o) => {
+					o.userData.pickKind = "bag";
+					o.userData.bag = kind;
+				});
+			}
+			guts.add(wMesh);
 		}
-		guts.add(peek);
+
 		g.add(guts);
 		return g;
 	}
@@ -1042,7 +1174,6 @@ export class StallScene {
 						grp.rotation.z = Math.sin(this.t * 1.6) * .04;
 					}
 				} else {
-					// Paddle on its long edge so the two tines pin both bones.
 					grp.rotation.set(Math.PI / 2, 0, 0);
 					grp.position.set(.66 + (sim.wingCount === 2 ? (i - .5) * .08 : 0), 0, w.onFork ? 0 : .02);
 				}
@@ -1282,7 +1413,7 @@ export class StallScene {
 				const bag = this.shopBags[kind];
 				bag.visible = true;
 				bag.position.x = kind === "marinated" ? -.3 : .3;
-				bag.position.y = .2;
+				bag.position.y = .17;
 				bag.position.z = -.06;
 				bag.rotation.x = 0;
 				const pulse = quiet ? 0 : Math.sin(this.t * 2.2 + (kind === "marinated" ? 0 : 1.1)) * .018;
@@ -1414,7 +1545,6 @@ export class StallScene {
 		this.scene.add(pool);
 		this.pools.push(pool);
 	}
-	/** Soft rising steam / plate-up puff when wings land on the newspaper. */
 	spawnSteamPuff(sim: Sim) {
 		const n = 10 + Math.floor(Math.random() * 6);
 		const baseX = this.plate.position.x;
