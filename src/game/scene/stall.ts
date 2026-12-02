@@ -1153,8 +1153,8 @@ export class StallScene {
 				grp.visible = true;
 				const a = sim.wingAim;
 				grp.position.set(0.04 + a.x, 0.66 + a.y, 0.08 + a.z);
-				grp.rotation.set(a.pitch, a.yaw, a.roll);
-				grp.scale.setScalar(w.size * 2.05);
+				grp.rotation.set(0.55 + a.pitch, 0.25 + a.yaw, a.roll);
+				grp.scale.setScalar(w.size * 2.15);
 				this.updateSkewerAim(sim, grp);
 			} else if (sim.phase === "title") {
 				if (grp.parent === this.fork) this.scene.attach(grp);
