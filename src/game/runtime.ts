@@ -336,7 +336,8 @@ export class GameRuntime {
     } else {
       this.sim.distance = this.sim.distance * 0.35 + input.distance * 0.65;
       this.sim.angle = this.sim.angle * 0.4 + input.angle * 0.6;
-      this.sim.forkSpin = input.spinRate;
+      this.sim.forkSpin = input.holdingFork ? 0 : input.spinRate;
+      this.sim.holdingFork = input.holdingFork;
       this.sim.plateAim = input.plateAim;
     }
 
@@ -357,7 +358,17 @@ export class GameRuntime {
     }
     this.wasOutsideSweet = leftSweet || this.sim.phase === "count" || this.sim.phase === "pick" || this.sim.phase === "title";
 
-    tickSim(this.sim, dt, { confirm: input.confirm, thrust: input.thrust }, { pauseRoast });
+    tickSim(
+      this.sim,
+      dt,
+      {
+        confirm: input.confirm,
+        thrust: input.thrust,
+        holdingFork: input.holdingFork,
+        spinDelta: input.spinDelta,
+      },
+      { pauseRoast },
+    );
 
     if (this.sim.phase === "skewer" && this.sim.wings[0]?.onFork) {
       this.lockHold += dt;
