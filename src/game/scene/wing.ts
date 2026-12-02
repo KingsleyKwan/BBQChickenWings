@@ -1,12 +1,13 @@
 import * as THREE from "three";
 
 /**
- * High-recognition 3D 雞中翼 (Mid-joint chicken wing / Wingette).
- * Sculpted for instant first-glance recognition:
- * 1. Classic mid-wing silhouette: bulbous knuckle ends (cartilage/bone tips) with a slightly waisted mid-section.
- * 2. Prominent dual parallel bone ridges (thick Ulna + thinner Radius) separated by a deep central meat valley
- *    (where the 2-prong BBQ fork pierces).
- * 3. Asymmetric cross-section: plump meaty leading edge vs. thin, slightly curved trailing skin flap.
+ * Anatomically accurate 3D 雞中翼 ("Wing Flat" / Mid-joint chicken wing).
+ * Modeled after real raw chicken mid-wing proportions:
+ * - Wide, flat rectangular-trapezoid silhouette (~5:1 width-to-thickness ratio, NOT a round sausage).
+ * - Asymmetric ends: wider/thicker proximal end (drumette joint) tapering gently to the distal end (wing tip joint).
+ * - Two distinct parallel bone cylinders (thick Ulna along leading edge, thinner Radius along trailing edge)
+ *   with bulbous white cartilage knuckle tips at all 4 bone ends.
+ * - Thin, recessed translucent-pink web of meat & skin stretched flat between the two bones.
  */
 
 export const VOX = 0.014;
@@ -22,19 +23,19 @@ const KIND = {
 } as const;
 
 const PALETTE: [number, number, number][] = [
-  [0.88, 0.67, 0.56], // 0: raw chicken skin (warm fleshy pink-cream)
-  [0.76, 0.34, 0.30], // 1: raw muscle meat (visible in the central inter-bone groove)
-  [0.91, 0.76, 0.42], // 2: yellowish subcutaneous fat along thick bone edge
-  [0.95, 0.92, 0.84], // 3: white-ivory joint bone
-  [0.44, 0.11, 0.09], // 4: dark crimson marrow at bone ends
-  [0.74, 0.35, 0.31], // 5: cut muscle cross-section
-  [0.90, 0.87, 0.82], // 6: translucent-white joint cartilage
+  [0.87, 0.65, 0.54], // 0: raw chicken skin (warm fleshy pink-tan)
+  [0.75, 0.36, 0.33], // 1: pink muscle visible through thin inter-bone web
+  [0.90, 0.75, 0.44], // 2: yellowish fat along thick bone edge
+  [0.94, 0.91, 0.84], // 3: ivory joint bone
+  [0.45, 0.12, 0.10], // 4: dark red marrow
+  [0.74, 0.36, 0.32], // 5: cut muscle cross-section
+  [0.91, 0.88, 0.83], // 6: white-translucent joint cartilage knuckles
 ];
 
 export function makeMidWingGeo(): THREE.BufferGeometry {
-  const segU = 44; // along bone axis (X)
-  const segV = 36; // around cross-section
-  const halfLen = 0.145; // compact, authentic mid-wing length-to-width ratio
+  const segU = 46; // along bone axis (X)
+  const segV = 40; // around cross-section perimeter
+  const halfLen = 0.145; // length along X (~0.29 total)
 
   const pos: number[] = [];
   const basePos: number[] = [];
@@ -44,74 +45,78 @@ export function makeMidWingGeo(): THREE.BufferGeometry {
   const idx: number[] = [];
 
   function evalSurface(u: number, theta: number) {
-    // u in [0, 1] from left joint to right joint
-    // Classic slight C-curve of a chicken mid-wing
-    const bowZ = Math.sin(u * Math.PI) * 0.016;
-    const bowY = Math.sin(u * Math.PI) * 0.005;
+    // u in [0, 1]: u=0 is proximal end (drumette side, wider), u=1 is distal end (wing-tip side, narrower)
+    const taperTrap = 1.12 - u * 0.24; // wider at u=0, slightly narrower at u=1
 
-    // Signature mid-wing width profile:
-    // Bulging knuckles at u=0.08 & u=0.92, gentle waist in the middle, plump meat belly
-    const endBulge =
-      Math.exp(-Math.pow((u - 0.07) / 0.11, 2)) * 0.016 +
-      Math.exp(-Math.pow((u - 0.93) / 0.11, 2)) * 0.016;
-    const endTaper = Math.sin(Math.pow(u, 0.75) * Math.PI);
-    const halfWidthZ = (0.048 + endBulge) * (0.62 + 0.38 * endTaper);
+    // Subtle natural C-curve of a chicken mid-wing
+    const bowZ = Math.sin(u * Math.PI) * 0.014;
+    const bowY = Math.sin(u * Math.PI) * 0.004;
 
-    // Thickness profile (Y): thicker over the two bones & knuckles, thinner in the middle valley
-    const knuckleThick =
-      Math.exp(-Math.pow((u - 0.06) / 0.10, 2)) * 0.010 +
-      Math.exp(-Math.pow((u - 0.94) / 0.10, 2)) * 0.010;
-    const baseThickY = (0.022 + knuckleThick) * (0.65 + 0.35 * endTaper);
+    // Flat rectangular-ish ends with rounded knuckle corners (high-order super-ellipse profile along u)
+    const endRound = Math.pow(Math.sin(Math.pow(u, 0.92) * Math.PI), 0.24);
+    // Wide flat wingette half-width (~0.064 -> total width ~0.128, much wider than thick!)
+    const halfWidthZ = 0.064 * taperTrap * (0.28 + 0.72 * endRound);
 
-    const c = Math.cos(theta); // -1 (thin skin edge) .. +1 (thick ulna bone edge)
-    const s = Math.sin(theta); // -1 (inner/underside) .. +1 (outer/skin side)
+    const c = Math.cos(theta); // -1 (thin trailing edge / Radius) .. +1 (thick leading edge / Ulna)
+    const s = Math.sin(theta); // -1 (bottom/inner face) .. +1 (top/outer skin face)
 
-    // Asymmetric width: thicker meaty front edge (c > 0), flatter thin skin flap at back (c < 0)
-    const z = c >= 0 ? c * halfWidthZ * 1.06 : c * halfWidthZ * 0.94;
+    // Cross-section coordinate across width (Z)
+    const z = c * halfWidthZ;
 
-    // Taper thickness toward the trailing skin edge (c < 0) so it looks like real wing skin flap
-    const flapTaper = c < 0 ? 1 - 0.48 * Math.pow(-c, 1.35) : 1 + 0.15 * Math.pow(c, 1.2);
-    let y = s * baseThickY * flapTaper;
+    // Normalized position across width: sgnZ in [-1, +1]
+    const sgnZ = c;
 
-    // === SIGNATURE DUAL-BONE ANATOMY (Ulna + Radius + Deep Central Valley) ===
-    const ulnaZ = halfWidthZ * 0.44;   // thicker main bone
-    const radiusZ = -halfWidthZ * 0.36; // thinner secondary bone
-    const valleyZ = halfWidthZ * 0.04;  // groove between the two bones
+    // === REAL WING FLAT CROSS-SECTION: TWO PARALLEL BONES + THIN RECESSED WEB BETWEEN ===
+    // Ulna bone sits around sgnZ = +0.58 (thicker), Radius bone sits around sgnZ = -0.58 (thinner)
+    const dUlna = Math.abs(sgnZ - 0.56);
+    const dRadius = Math.abs(sgnZ + 0.56);
 
-    const dUlna = Math.abs(z - ulnaZ);
-    const dRadius = Math.abs(z - radiusZ);
-    const dValley = Math.abs(z - valleyZ);
+    // Knuckle flare at the 4 bone ends (u near 0.08 or 0.92)
+    const endKnuckle =
+      Math.exp(-Math.pow((u - 0.08) / 0.11, 2)) * 1.28 +
+      Math.exp(-Math.pow((u - 0.92) / 0.11, 2)) * 1.24;
+    const knuckleScale = 1 + endKnuckle * 0.28;
 
-    // Prominent raised bone ridges running end-to-end
-    const ulnaRidge = Math.exp(-(dUlna * dUlna) / 0.00024) * 0.0085;
-    const radiusRidge = Math.exp(-(dRadius * dRadius) / 0.00018) * 0.0062;
-    // Deep concave groove between the two bones (crucial for instant visual recognition!)
-    const interBoneGroove =
-      Math.exp(-(dValley * dValley) / 0.00028) * 0.0078 * Math.sin(u * Math.PI);
+    // Thickness (Y) profile across Z:
+    // - Thickest over the Ulna bone (0.0175)
+    // - Moderately thick over the Radius bone (0.0135)
+    // - VERY THIN flat web in the middle between the two bones (0.0052 -> total thickness ~1cm!)
+    const ulnaHalfH = 0.0175 * taperTrap * knuckleScale * Math.exp(-(dUlna * dUlna) / 0.11);
+    const radiusHalfH = 0.0135 * taperTrap * knuckleScale * Math.exp(-(dRadius * dRadius) / 0.095);
+    const centerWebHalfH = 0.0048 * (0.6 + 0.4 * endRound);
 
-    const signY = s >= 0 ? 1 : -1;
-    // Top side has deep valley + dual ridges; bottom side is slightly flatter with dual ridges
-    const grooveFactor = s >= 0 ? 1.0 : 0.65;
-    y += signY * (ulnaRidge + radiusRidge - interBoneGroove * grooveFactor);
+    // Combine bone cylinders and thin central web
+    let halfThickY = Math.max(centerWebHalfH, ulnaHalfH + radiusHalfH);
+    // Smoothly taper outer edges (|c| -> 1) so the perimeter is rounded skin, not sharp
+    const edgeRound = Math.pow(Math.max(0.04, 1 - Math.pow(Math.abs(c), 3.2)), 0.42);
+    halfThickY *= edgeRound * (0.35 + 0.65 * endRound);
 
-    // Subtle skin follicle bumps (chicken skin pores)
+    // Slight top-vs-bottom asymmetry: top skin arches slightly over the bones, underside is flatter
+    const sideAsym = s >= 0 ? 1.06 : 0.94;
+    let y = s * halfThickY * sideAsym;
+
+    // Subtle concave dip right in the middle of the web (sgnZ ~ 0)
+    const webDip = Math.exp(-(sgnZ * sgnZ) / 0.08) * 0.0018 * Math.sin(u * Math.PI);
+    y -= (s >= 0 ? 1 : -1) * webDip;
+
+    // Chicken skin follicle bumps (visible pores over skin)
     const poreWave =
-      Math.sin(u * 68 + Math.sin(theta * 4) * 1.2) *
-      Math.cos(theta * 18 + u * 22);
-    const bump = poreWave * 0.00065;
+      Math.sin(u * 66 + Math.sin(theta * 4) * 1.1) *
+      Math.cos(theta * 20 + u * 24);
+    const bump = poreWave * 0.0005;
     y += s * bump;
 
     const x = (u - 0.5) * 2 * halfLen;
 
-    // Color/material region mapping for strong visual readability
+    // Material/color classification for instant visual clarity
     let k: number = KIND.skin;
-    const nearEnd = u < 0.075 || u > 0.925;
-    if (nearEnd && (dUlna < 0.015 || dRadius < 0.013)) {
-      k = KIND.cart; // white cartilage/bone tips peeking at both ends
-    } else if (dValley < halfWidthZ * 0.24 && u > 0.12 && u < 0.88) {
-      k = KIND.meat; // pinkish meat tone inside the central valley between the two bones
-    } else if (c > 0.45 && Math.abs(s) < 0.55) {
-      k = KIND.fat;  // warm yellowish fat pad along the thick meaty edge
+    const isBoneEnd = u < 0.10 || u > 0.90;
+    if (isBoneEnd && (dUlna < 0.24 || dRadius < 0.24)) {
+      k = KIND.cart; // ivory-white cartilage/bone tips at all 4 corners
+    } else if (Math.abs(sgnZ) < 0.30 && u > 0.12 && u < 0.88) {
+      k = KIND.meat; // pink muscle showing through the thin central web between the two bones
+    } else if (sgnZ > 0.68 && Math.abs(s) < 0.65) {
+      k = KIND.fat;  // golden-yellow fat pad along the thick Ulna edge
     }
 
     return {
@@ -123,7 +128,7 @@ export function makeMidWingGeo(): THREE.BufferGeometry {
     };
   }
 
-  // 1. Main body surface
+  // 1. Main wingette surface
   for (let iu = 0; iu <= segU; iu++) {
     const u = iu / segU;
     for (let iv = 0; iv <= segV; iv++) {
@@ -152,21 +157,22 @@ export function makeMidWingGeo(): THREE.BufferGeometry {
     }
   }
 
-  // 2. Cut joint caps at both ends showing the 2 distinct circular bone cross-sections + red marrow
+  // 2. Cut joint caps at both ends showing the wide flat cross-section & 2 separated bones
   const capEnds = [
     { u: 0, dir: -1 },
     { u: 1, dir: 1 },
   ];
-  const radialRings = 6;
+  const radialRings = 5;
 
   for (const end of capEnds) {
-    const bowZ = Math.sin(end.u * Math.PI) * 0.016;
-    const bowY = Math.sin(end.u * Math.PI) * 0.005;
+    const taperTrap = 1.12 - end.u * 0.24;
+    const bowZ = Math.sin(end.u * Math.PI) * 0.014;
+    const bowY = Math.sin(end.u * Math.PI) * 0.004;
     const cx = (end.u - 0.5) * 2 * halfLen;
 
     const centerIdx = pos.length / 3;
-    pos.push(cx + end.dir * 0.003, bowY, bowZ);
-    basePos.push(cx + end.dir * 0.003, bowY, bowZ);
+    pos.push(cx + end.dir * 0.002, bowY, bowZ);
+    basePos.push(cx + end.dir * 0.002, bowY, bowZ);
     col.push(...PALETTE[KIND.cut]);
     kind.push(KIND.cut);
     poreAttr.push(0);
@@ -177,24 +183,24 @@ export function makeMidWingGeo(): THREE.BufferGeometry {
       for (let iv = 0; iv <= segV; iv++) {
         const theta = (iv / segV) * Math.PI * 2;
         const edge = evalSurface(end.u, theta);
-        // Slightly domed knuckle cap
-        const dome = Math.cos(rFrac * Math.PI * 0.5) * 0.005;
+        const dome = Math.cos(rFrac * Math.PI * 0.5) * 0.004;
         const px = cx + end.dir * dome;
         const py = bowY + (edge.y - bowY) * rFrac;
         const pz = bowZ + (edge.z - bowZ) * rFrac;
 
         const relZ = pz - bowZ;
         const relY = py - bowY;
-        // Two clear bone cross-sections matching the Ulna and Radius ridges
-        const dBone1 = Math.hypot(relZ - 0.016, relY);
-        const dBone2 = Math.hypot(relZ + 0.013, relY);
+        const boneZ1 = 0.022 * taperTrap;
+        const boneZ2 = -0.022 * taperTrap;
+        const dBone1 = Math.hypot(relZ - boneZ1, relY);
+        const dBone2 = Math.hypot(relZ - boneZ2, relY);
 
         let k: number = KIND.cut;
-        if (dBone1 < 0.0055 || dBone2 < 0.0045) {
+        if (dBone1 < 0.004 || dBone2 < 0.0035) {
           k = KIND.marrow;
-        } else if (dBone1 < 0.012 || dBone2 < 0.010) {
+        } else if (dBone1 < 0.009 || dBone2 < 0.0075) {
           k = KIND.bone;
-        } else if (rFrac > 0.80) {
+        } else if (rFrac > 0.78) {
           k = KIND.cart;
         }
 
@@ -249,7 +255,7 @@ function meatGeo() {
 function glazeGeo() {
   if (!sharedGlazeGeo) {
     sharedGlazeGeo = meatGeo().clone();
-    sharedGlazeGeo.scale(1.022, 1.035, 1.022);
+    sharedGlazeGeo.scale(1.02, 1.04, 1.02);
   }
   return sharedGlazeGeo;
 }
@@ -257,10 +263,10 @@ function glazeGeo() {
 function organicWingMat(opts?: { roughness?: number }) {
   return new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: opts?.roughness ?? 0.62,
-    metalness: 0.02,
+    roughness: opts?.roughness ?? 0.68, // matte-moist chicken skin, no blown-out white glare
+    metalness: 0.01,
     side: THREE.DoubleSide,
-    emissive: new THREE.Color(0x260e08),
+    emissive: new THREE.Color(0x240c06),
     emissiveIntensity: 0.04,
   });
 }
@@ -293,15 +299,15 @@ export function assembleMidWing(opts?: { uniqueGeo?: boolean }): THREE.Group {
   glaze.visible = false;
   grp.add(glaze);
 
-  // Skewer targets aligned cleanly with the two inter-bone meat zones
+  // Skewer targets aligned with the thin central meat web between the two bones
   const tA = new THREE.Object3D();
   tA.name = "targetA";
-  tA.position.set(0, 0.022, 0.024);
+  tA.position.set(-0.028, 0.008, 0.0);
   grp.add(tA);
 
   const tB = new THREE.Object3D();
   tB.name = "targetB";
-  tB.position.set(0, 0.022, -0.022);
+  tB.position.set(0.028, 0.008, 0.0);
   grp.add(tB);
 
   return grp;
@@ -312,7 +318,7 @@ export function assemblePileWing(marinated = false): THREE.Group {
   const geo = meatGeo();
   const mat = new THREE.MeshStandardMaterial({
     color: marinated ? new THREE.Color(0x8c4724) : new THREE.Color(0xe6ab94),
-    roughness: marinated ? 0.28 : 0.55,
+    roughness: marinated ? 0.28 : 0.62,
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -394,9 +400,9 @@ export function paintMidWing(
 
   const mat = mesh.material as THREE.MeshStandardMaterial;
   if (mat && "roughness" in mat) {
-    const oilShine = THREE.MathUtils.clamp(heat * 0.6 + honey * 0.5, 0, 1);
+    const oilShine = THREE.MathUtils.clamp(heat * 0.55 + honey * 0.45, 0, 1);
     const burnMatte = THREE.MathUtils.clamp((char - 0.45) / 0.55, 0, 1);
-    mat.roughness = THREE.MathUtils.lerp(0.62, 0.24, oilShine) + burnMatte * 0.68;
+    mat.roughness = THREE.MathUtils.lerp(0.68, 0.28, oilShine) + burnMatte * 0.65;
   }
 
   for (let i = 0; i < pos.count; i++) {
@@ -408,7 +414,7 @@ export function paintMidWing(
     const pore = pores ? pores.getX(i) : 0;
     const pal = PALETTE[k] ?? PALETTE[KIND.skin];
 
-    const faceBlend = THREE.MathUtils.smoothstep(by, -0.020, 0.020);
+    const faceBlend = THREE.MathUtils.smoothstep(by, -0.012, 0.012);
     const localFace = THREE.MathUtils.lerp(faceB, faceA, faceBlend);
 
     const isBoneOrCart = k === KIND.bone || k === KIND.marrow || k === KIND.cart;
@@ -423,10 +429,10 @@ export function paintMidWing(
       const shrinkBurn = Math.max(0, localChar - 0.55) * 0.22;
       const bubble =
         k === KIND.skin && localCook > 0.45 && localChar < 0.7
-          ? Math.max(0, Math.sin(bx * 140 + bz * 160 + by * 120)) * 0.028 * localCook
+          ? Math.max(0, Math.sin(bx * 140 + bz * 160 + by * 120)) * 0.025 * localCook
           : 0;
 
-      const scaleYZ = 1 + plumpCurve * 0.085 - shrinkBurn + bubble;
+      const scaleYZ = 1 + plumpCurve * 0.10 - shrinkBurn + bubble;
       const scaleX = 1 - localCook * 0.025 - shrinkBurn * 0.4;
 
       pos.setXYZ(i, bx * scaleX, by * scaleYZ, bz * scaleYZ);
