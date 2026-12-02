@@ -4,6 +4,10 @@ export interface CookInput {
   distance: number;
   angle: number;
   spinRate: number;
+  /** True while finger is holding the fork (brakes inertia immediately). */
+  holdingFork: boolean;
+  /** Direct angle delta (radians) while dragging left/right. */
+  spinDelta: number;
   confirm: boolean;
   thrust: boolean;
   plateAim: number;
@@ -30,8 +34,17 @@ let lastAlpha: number | null = null;
 let alphaRate = 0;
 let motionAccelY = 0;
 let spinHold = 0;
-/** Decaying swipe impulse. Left swipe → +. Same sign as Q. */
+
+/** Decaying swipe impulse after finger release. Left swipe → +. */
 let swipeSpin = 0;
+/** True when user is actively touching/holding the fork on screen. */
+let holdingFork = false;
+/** Accumulated direct rotation delta during current frame while holding. */
+let pendingSpinDelta = 0;
+/** Rolling buffer of recent angular velocities (rad/s) for clean release inertia. */
+const releaseVelSamples: number[] = [];
+let lastMoveTime = 0;
+
 let thrustHold = false;
 let skewerMode = false;
 let wingYaw = 0;
@@ -40,9 +53,9 @@ let wingX = 0;
 let wingY = 0;
 let wingZ = 0;
 
-/** Degrees of raw beta/gamma ignored before response. Tuned 1.6 after
- *  typical iPhone 14/15 resting noise (~0.8–1.4°) + margin; was 2.4. */
 const GYRO_DEADZONE = 1.6;
+/** How many radians the fork twists per full screen width drag. */
+const DRAG_TWIST_RADIANS = Math.PI * 3.2;
 
 function held(): Set<string> {
   return injectedKeys ? new Set(injectedKeys) : keys;
@@ -63,6 +76,9 @@ export function attachInput(el: HTMLElement) {
     keys.clear();
     spinHold = 0;
     swipeSpin = 0;
+    holdingFork = false;
+    pendingSpinDelta = 0;
+    releaseVelSamples.length = 0;
   };
   window.addEventListener("keydown", kd);
   window.addEventListener("keyup", ku);
@@ -88,7 +104,6 @@ export function attachInput(el: HTMLElement) {
     const a = e.accelerationIncludingGravity;
     if (!a) return;
     const y = a.y ?? 0;
-    // Upward flick of the phone = 吉叉 / 夾翼.
     if (y - motionAccelY > 7.5 && y > 4) flickUp = true;
     motionAccelY = y * 0.4 + motionAccelY * 0.6;
     const ua = e.acceleration;
@@ -96,86 +111,105 @@ export function attachInput(el: HTMLElement) {
   };
   window.addEventListener("devicemotion", onMotion);
 
-  const ptrs = new Map<number, { x: number; y: number }>();
-  const swipePtrs = new Map<number, { x: number; y: number }>();
-
-  const applySwipe = (dx: number, dy: number, width: number) => {
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-    if (absX > 4 && absX > absY * 0.72) {
-      swipeSpin += (-dx / Math.max(1, width)) * SPIN.swipeGain;
-      return true;
-    }
-    return false;
-  };
+  const ptrs = new Map<number, { x: number; y: number; downX: number; downY: number; moved: boolean }>();
 
   const down = (e: PointerEvent) => {
-    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    ptrs.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      downX: e.clientX,
+      downY: e.clientY,
+      moved: false,
+    });
+    // Long-click / touch immediately grabs and stops the fork from spinning
+    holdingFork = true;
+    swipeSpin = 0;
+    pendingSpinDelta = 0;
+    releaseVelSamples.length = 0;
+    lastMoveTime = performance.now();
+
     try {
       el.setPointerCapture(e.pointerId);
     } catch {
       /* already captured */
     }
   };
+
   const move = (e: PointerEvent) => {
     const p = ptrs.get(e.pointerId);
     if (!p) return;
+    const now = performance.now();
+    const dtMs = Math.max(4, now - lastMoveTime);
+    lastMoveTime = now;
+
     if (ptrs.size === 1) {
       const dy = e.clientY - p.y;
       const dx = e.clientX - p.x;
       const w = Math.max(1, el.clientWidth);
       const h = Math.max(1, el.clientHeight);
+
+      if (Math.hypot(e.clientX - p.downX, e.clientY - p.downY) > 6) {
+        p.moved = true;
+      }
+
+      // Vertical drag adjusts distance to fire
+      pointerY = Math.max(0, Math.min(1, pointerY - dy / (h * 0.7)));
+
+      // Horizontal drag directly twists the fork 1:1 (left = +, right = -)
+      const dTheta = (-dx / w) * DRAG_TWIST_RADIANS;
+      pendingSpinDelta += dTheta;
+
+      // Track instantaneous angular velocity for release inertia
+      const instVel = dTheta / (dtMs / 1000);
+      releaseVelSamples.push(instVel);
+      if (releaseVelSamples.length > 4) releaseVelSamples.shift();
+
       const absX = Math.abs(dx);
       const absY = Math.abs(dy);
-      // Horizontal swipe is handled on window (anywhere). Slow / vertical still aims.
-      if (!(absX > 5 && absX > absY * 0.82)) {
-        pointerX = Math.max(-1, Math.min(1, pointerX + dx / (w * 0.45)));
-      }
-      pointerY = Math.max(0, Math.min(1, pointerY - dy / (h * 0.7)));
       if (dy < -28 && absY > absX * 1.4) flickUp = true;
+
       p.x = e.clientX;
       p.y = e.clientY;
     } else if (ptrs.size >= 2) {
+      // Two-finger drag shifts fork left/right (towards honey bowl or plate) + pinch twist
+      const dx = e.clientX - p.x;
+      const w = Math.max(1, el.clientWidth);
+      pointerX = Math.max(-1.2, Math.min(1.2, pointerX + (dx / w) * 1.4));
+
       const pts = [...ptrs.values()];
       const ang = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
       if (lastPinch) pinchAngle += (ang - lastPinch) * 1.65;
       lastPinch = ang;
-      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      ptrs.set(e.pointerId, { ...p, x: e.clientX, y: e.clientY, moved: true });
     }
   };
-  const up = (e: PointerEvent) => {
-    ptrs.delete(e.pointerId);
-    if (ptrs.size < 2) lastPinch = 0;
-  };
-  const click = () => {
-    tapConfirm = true;
-  };
 
-  const winDown = (e: PointerEvent) => {
-    swipePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  };
-  const winMove = (e: PointerEvent) => {
-    const p = swipePtrs.get(e.pointerId);
-    if (!p) return;
-    const dx = e.clientX - p.x;
-    const dy = e.clientY - p.y;
-    applySwipe(dx, dy, window.innerWidth);
-    p.x = e.clientX;
-    p.y = e.clientY;
-  };
-  const winUp = (e: PointerEvent) => {
-    swipePtrs.delete(e.pointerId);
+  const up = (e: PointerEvent) => {
+    const p = ptrs.get(e.pointerId);
+    ptrs.delete(e.pointerId);
+
+    if (ptrs.size === 0) {
+      holdingFork = false;
+      // If user didn't drag much, treat as a tap confirm
+      if (p && !p.moved) {
+        tapConfirm = true;
+      } else if (releaseVelSamples.length > 0 && performance.now() - lastMoveTime < 90) {
+        // Apply average recent angular velocity as free-spinning inertia
+        const avgVel = releaseVelSamples.reduce((a, b) => a + b, 0) / releaseVelSamples.length;
+        const clampedVel = Math.max(-18, Math.min(18, avgVel));
+        if (Math.abs(clampedVel) > 0.6) {
+          swipeSpin = clampedVel;
+        }
+      }
+      releaseVelSamples.length = 0;
+    }
+    if (ptrs.size < 2) lastPinch = 0;
   };
 
   el.addEventListener("pointerdown", down);
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
   el.addEventListener("pointercancel", up);
-  el.addEventListener("click", click);
-  window.addEventListener("pointerdown", winDown, { passive: true });
-  window.addEventListener("pointermove", winMove, { passive: true });
-  window.addEventListener("pointerup", winUp, { passive: true });
-  window.addEventListener("pointercancel", winUp, { passive: true });
 
   return () => {
     window.removeEventListener("keydown", kd);
@@ -190,11 +224,6 @@ export function attachInput(el: HTMLElement) {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
     el.removeEventListener("pointercancel", up);
-    el.removeEventListener("click", click);
-    window.removeEventListener("pointerdown", winDown);
-    window.removeEventListener("pointermove", winMove);
-    window.removeEventListener("pointerup", winUp);
-    window.removeEventListener("pointercancel", winUp);
   };
 }
 
@@ -214,7 +243,6 @@ function applyOrientationSample(beta: number, gamma: number, alpha: number) {
   lastAlpha = gyro.a;
 }
 
-/** Native Capacitor Motion plugin when WKWebView DeviceOrientation is noisy. */
 async function startCapacitorMotion() {
   const w = window as unknown as {
     Capacitor?: {
@@ -237,7 +265,7 @@ async function startCapacitorMotion() {
       if (y > 4.8) flickUp = true;
     });
   } catch {
-    /* plugin missing — web events stay in charge */
+    /* plugin missing */
   }
 }
 
@@ -273,14 +301,11 @@ export async function requestMotion(): Promise<boolean> {
   }
 }
 
-/** Soft-knee deadzone: zero inside z, then quadratic ramp so small
- *  tilts feel responsive without jump. Scale still maps ±50° → ±1. */
 function deadzone(v: number, z: number) {
   const a = Math.abs(v);
   if (a < z) return 0;
   const s = Math.sign(v);
   const t = (a - z) / (50 - z);
-  // t² soft start, still reaches 1 at edge
   return s * (t * t);
 }
 
@@ -290,7 +315,6 @@ export function sampleInput(dt: number): CookInput {
   let angle = pointerX;
   let spinRate = 0;
 
-  // A = left (+angle), D = right (−angle). W approaches the fire.
   if (!skewerMode) {
     if (k.has("KeyW") || k.has("ArrowUp")) distance -= 0.7 * dt;
     if (k.has("KeyS") || k.has("ArrowDown")) distance += 0.7 * dt;
@@ -299,10 +323,28 @@ export function sampleInput(dt: number): CookInput {
     if (k.has("KeyQ")) spinRate += 2.4;
     if (k.has("KeyE")) spinRate -= 2.4;
     spinRate += spinHold * 2.6;
-    spinRate += swipeSpin;
+
+    if (!holdingFork) {
+      spinRate += swipeSpin;
+    }
   }
-  swipeSpin *= Math.exp(-3.8 * dt);
-  if (Math.abs(swipeSpin) < 0.03) swipeSpin = 0;
+
+  // Smooth exponential damping when free-spinning
+  if (!holdingFork) {
+    swipeSpin *= Math.exp(-1.65 * dt);
+    if (Math.abs(swipeSpin) < 0.04) swipeSpin = 0;
+  } else {
+    swipeSpin = 0;
+  }
+
+  // If user stopped moving finger while still holding, decay residual velocity samples
+  if (holdingFork && performance.now() - lastMoveTime > 75) {
+    releaseVelSamples.length = 0;
+  }
+
+  const spinDelta = skewerMode ? 0 : pendingSpinDelta;
+  pendingSpinDelta = 0;
+
   distance = Math.max(0.05, Math.min(1.15, distance));
   angle = Math.max(-1.2, Math.min(1.2, angle));
   pointerY = 1 - distance;
@@ -316,15 +358,16 @@ export function sampleInput(dt: number): CookInput {
     const rawG = Math.max(-50, Math.min(50, gyro.g - gyroZero.g));
     const dBeta = deadzone(rawB, GYRO_DEADZONE);
     const dGamma = deadzone(rawG, GYRO_DEADZONE);
-    // Slightly higher gain after soft-knee so full tilt still reaches edges
     distance = Math.max(0.05, Math.min(1.15, 0.62 + dBeta * 0.95));
     angle = Math.max(-1.2, Math.min(1.2, dGamma * 1.45));
-    spinRate += -alphaRate * 0.12 + pinchAngle * 1.15;
+    if (!holdingFork) {
+      spinRate += -alphaRate * 0.12 + pinchAngle * 1.15;
+    }
     horizon = {
       x: Math.max(-1, Math.min(1, rawG / 28)),
       y: Math.max(-1, Math.min(1, rawB / 38)),
     };
-  } else {
+  } else if (!holdingFork) {
     spinRate += pinchAngle * 1.8;
   }
   pinchAngle *= 0.32;
@@ -345,7 +388,9 @@ export function sampleInput(dt: number): CookInput {
   return {
     distance,
     angle,
-    spinRate: skewerMode ? 0 : spinRate,
+    spinRate: skewerMode || holdingFork ? 0 : spinRate,
+    holdingFork,
+    spinDelta,
     confirm,
     thrust,
     plateAim: (angle + 1.2) / 2.4,
@@ -363,14 +408,12 @@ export function setInjectedKeys(codes: string[]) {
   injectedKeys = codes.length ? [...codes] : null;
 }
 
-/** -1..+1 held 轉叉 pad. Left = +, right = − (same sign as Q / E). */
 export function setSpinHold(v: number) {
   spinHold = Math.max(-1, Math.min(1, v));
 }
 
-/** Instant swipe impulse. Positive = left / Q. */
 export function impulseSpin(v: number) {
-  swipeSpin += v;
+  if (!holdingFork) swipeSpin += v;
 }
 
 export function setThrustHold(v: boolean) {
@@ -388,7 +431,6 @@ export function setSkewerMode(on: boolean) {
   }
 }
 
-/** One-finger rotate / two-finger translate the wing on the 吉 beat. */
 export function nudgeWing(delta: {
   yaw?: number;
   pitch?: number;
