@@ -95,7 +95,7 @@ export class StallScene {
 		this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 		this.renderer.setClearColor(2759720, 1);
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-		this.renderer.toneMappingExposure = 1.12;
+		this.renderer.toneMappingExposure = 1.06;
 		this.camera = new THREE.PerspectiveCamera(58, 1, .04, 50);
 		this.camera.position.set(.04, 1.08, 1.32);
 		this.camera.lookAt(0, .52, -.08);
@@ -725,13 +725,12 @@ export class StallScene {
 		c.height = s;
 		const ctx = c.getContext("2d")!;
 
-		// Translucent frosted supermarket plastic base
 		ctx.clearRect(0, 0, s, s);
 		const bg = ctx.createLinearGradient(0, 0, 0, s);
 		if (kind === "marinated") {
 			bg.addColorStop(0, "rgba(255, 248, 240, 0.28)");
 			bg.addColorStop(0.55, "rgba(180, 110, 60, 0.36)");
-			bg.addColorStop(1, "rgba(92, 42, 16, 0.72)"); // thick marinade sauce pooled at bottom
+			bg.addColorStop(1, "rgba(92, 42, 16, 0.72)");
 		} else {
 			bg.addColorStop(0, "rgba(255, 255, 255, 0.25)");
 			bg.addColorStop(0.7, "rgba(245, 240, 235, 0.34)");
@@ -740,12 +739,10 @@ export class StallScene {
 		ctx.fillStyle = bg;
 		ctx.fillRect(0, 0, s, s);
 
-		// Classic HK supermarket / BBQ pack red & white stripes
 		ctx.fillStyle = kind === "marinated" ? "rgba(195, 38, 24, 0.85)" : "rgba(28, 118, 185, 0.82)";
 		ctx.fillRect(0, 130, s, 18);
 		ctx.fillRect(0, 355, s, 14);
 
-		// Printed Chinese label on bag
 		ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
 		ctx.font = "bold 46px sans-serif";
 		ctx.textAlign = "center";
@@ -753,7 +750,6 @@ export class StallScene {
 		ctx.font = "bold 36px sans-serif";
 		ctx.fillText(kind === "marinated" ? "燒烤雞中翼" : "原味 BBQ 裝", s / 2, 285);
 
-		// Subtle plastic crinkle streaks
 		ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
 		ctx.lineWidth = 3;
 		for (let i = 0; i < 18; i++) {
@@ -770,7 +766,6 @@ export class StallScene {
 		return tex;
 	}
 
-	/** Builds a soft, crinkled, translucent HK BBQ plastic bag geometry (bulging at bottom, gathered at top). */
 	private makeCrinkledBagGeo(): THREE.BufferGeometry {
 		const geo = new THREE.SphereGeometry(0.24, 32, 26);
 		const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -780,10 +775,8 @@ export class StallScene {
 			let y = pos.getY(i);
 			let z = pos.getZ(i);
 
-			// Normalize vertical position v in [-1 (bottom), +1 (top)]
 			const v = y / 0.24;
 
-			// Flat-bottomed, wide lower belly, gathered/pinched neck at top
 			const widthFactor = v < 0
 				? 1.15 + 0.12 * Math.cos(v * Math.PI * 0.5)
 				: 1.15 - Math.pow(v, 1.4) * 0.58;
@@ -795,16 +788,13 @@ export class StallScene {
 			x *= widthFactor;
 			z *= depthFactor;
 
-			// Flatten bottom so the bag sits naturally on the wooden board
 			if (y < -0.15) {
 				y = -0.15 + (y + 0.15) * 0.22;
 			}
-			// Open mouth at top (flatten top dome slightly inward)
 			if (y > 0.16) {
 				y = 0.16 + (y - 0.16) * 0.25;
 			}
 
-			// Plastic crinkles & folds (stronger near gathered top neck)
 			const angle = Math.atan2(z, x);
 			const neckGather = Math.max(0, v) * 0.014;
 			const crinkle =
@@ -828,7 +818,6 @@ export class StallScene {
 		g.userData.pickKind = "bag";
 		g.userData.bag = kind;
 
-		// 1. Soft translucent plastic outer bag
 		const bodyMat = new THREE.MeshPhysicalMaterial({
 			map: this.makeShopBagTex(kind),
 			color: kind === "marinated" ? 0xffe8d6 : 0xffffff,
@@ -848,7 +837,6 @@ export class StallScene {
 		body.userData.bag = kind;
 		g.add(body);
 
-		// 2. Pooled marinade / meat juice at the bottom inside the bag
 		const juiceGeo = new THREE.CylinderGeometry(0.16, 0.19, 0.065, 24);
 		juiceGeo.scale(1.22, 1, 0.76);
 		const juiceMat = new THREE.MeshPhysicalMaterial({
@@ -866,7 +854,6 @@ export class StallScene {
 		juice.userData.bag = kind;
 		g.add(juice);
 
-		// 3. Classic vest-style plastic bag handles (背心袋挽手)
 		const handleMat = new THREE.MeshPhysicalMaterial({
 			color: kind === "marinated" ? 0xf5e6d8 : 0xf7f7f7,
 			roughness: 0.28,
@@ -884,7 +871,6 @@ export class StallScene {
 			g.add(handle);
 		}
 
-		// 4. Pile of real mid-wings visible inside + one peeking out at the top
 		const guts = new THREE.Group();
 		guts.name = "guts";
 		const pileLayouts: Array<{ pos: [number, number, number]; rot: [number, number, number]; scale: number }> = [
@@ -893,7 +879,6 @@ export class StallScene {
 			{ pos: [0.0, -0.06, 0.035], rot: [0.35, 1.1, 0.08], scale: 0.9 },
 			{ pos: [-0.05, -0.02, -0.02], rot: [-0.15, 0.85, -0.2], scale: 0.94 },
 			{ pos: [0.06, 0.01, 0.015], rot: [0.28, -0.35, 0.22], scale: 0.92 },
-			// Top wing peeking out of the open bag mouth
 			{ pos: [0.01, 0.15, 0.02], rot: [-0.95, kind === "marinated" ? 0.65 : -0.5, 0.12], scale: 1.05 },
 		];
 
@@ -1122,10 +1107,10 @@ export class StallScene {
 			this.paintWing(mesh, w.heat, w.char, w.honey, w.faceA, w.faceB, innerShade, innerSign);
 			const mat = asStd(mesh.material);
 			const isSoy = sim.glaze === "soy";
-			mat.roughness = .55 - w.honey * (isSoy ? .28 : .42);
-			mat.metalness = .03 + w.honey * (isSoy ? .12 : .22);
+			mat.roughness = .62 - w.honey * (isSoy ? .28 : .42);
+			mat.metalness = .02 + w.honey * (isSoy ? .12 : .22);
 			mat.emissive.setHex(isSoy ? 2756616 : 4859924);
-			mat.emissiveIntensity = .05 + w.honey * (isSoy ? .08 : .14) + w.char * .1;
+			mat.emissiveIntensity = .04 + w.honey * (isSoy ? .08 : .14) + w.char * .1;
 			const glaze = grp.getObjectByName("glaze");
 			if (glaze) {
 				const gm = asPhys(asMesh(glaze).material);
@@ -1152,9 +1137,9 @@ export class StallScene {
 				if (grp.parent === this.fork) this.scene.attach(grp);
 				grp.visible = true;
 				const a = sim.wingAim;
-				grp.position.set(0.04 + a.x, 0.66 + a.y, 0.08 + a.z);
-				grp.rotation.set(0.55 + a.pitch, 0.25 + a.yaw, a.roll);
-				grp.scale.setScalar(w.size * 2.15);
+				grp.position.set(0.02 + a.x, 0.68 + a.y, 0.10 + a.z);
+				grp.rotation.set(0.88 + a.pitch, 0.08 + a.yaw, a.roll);
+				grp.scale.setScalar(w.size * 2.05);
 				this.updateSkewerAim(sim, grp);
 			} else if (sim.phase === "title") {
 				if (grp.parent === this.fork) this.scene.attach(grp);
@@ -1356,7 +1341,7 @@ export class StallScene {
 		this.prevThrust = sim.thrust;
 		this.tickSparks(dt);
 		this.fillLight.position.set(this._tines.x + .08, this._tines.y + .08, this._tines.z + .12);
-		this.fillLight.intensity = roast ? sim.wingCount === 2 ? 1.7 : 1.85 : 1.2;
+		this.fillLight.intensity = roast ? sim.wingCount === 2 ? 1.5 : 1.65 : 1.05;
 		const twoRoast = sim.wingCount === 2 && (sim.phase === "roast1" || sim.phase === "roast2" || sim.phase === "honey");
 		this.occludeLight.visible = twoRoast;
 		this.wingKey.visible = twoRoast || roast || sim.phase === "skewer" || sim.phase === "pick" || sim.phase === "title";
@@ -1384,7 +1369,7 @@ export class StallScene {
 			}
 		} else if (this.wingKey.visible) {
 			this.wingKey.position.set(this._tines.x + .02, this._tines.y + .1, this._tines.z + .16);
-			this.wingKey.intensity = sim.phase === "pick" ? .55 : sim.phase === "skewer" ? 1.65 : .95;
+			this.wingKey.intensity = sim.phase === "pick" ? .55 : sim.phase === "skewer" ? .85 : .95;
 		}
 		const pos = this.coals.geometry.attributes.position;
 		const drift = sim.wind * .18;
@@ -1515,9 +1500,9 @@ export class StallScene {
 				}
 			}
 			this.wingKey.position.set(0.22, 0.8, 0.55);
-			this.wingKey.intensity = 2.4;
+			this.wingKey.intensity = 1.6;
 			this.fillLight.position.set(-0.12, 0.72, 0.62);
-			this.fillLight.intensity = 1.8;
+			this.fillLight.intensity = 1.4;
 		}
 		this.projectTines(sim);
 		this.renderer.render(this.scene, this.camera);
